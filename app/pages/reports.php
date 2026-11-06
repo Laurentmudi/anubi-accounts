@@ -11,13 +11,19 @@ function R($title, $sub, $head, $num = []): array { return ['title' => $title, '
 function rr(array &$R, array $c, string $cls = ''): void { $R['rows'][] = ['c' => array_map(fn($x) => is_int($x) ? (float)$x : $x, $c), 'cls' => $cls]; }
 
 function rep_tb(array $g): array {
-    $to = $g['to']; $p = [$to]; $dw = dimw($g, $p);
-    $R = R('Trial balance', 'As at ' . $to, ['Code', 'Account', 'Debit', 'Credit'], [2, 3]); $td = $tc = 0;
-    foreach (rows("SELECT a.code, a.name, SUM(l.debit_base) d, SUM(l.credit_base) c " . RJ . " AND e.entry_date <= ? $dw GROUP BY a.id, a.code, a.name ORDER BY a.code", $p) as $r) {
-        $n = (float)$r['d'] - (float)$r['c']; if (abs($n) < 0.005) continue;
-        rr($R, [$r['code'], $r['name'], $n > 0 ? $n : 0, $n < 0 ? -$n : 0]); $td += max($n, 0); $tc += max(-$n, 0);
+    $f = $g['from']; $t = $g['to']; $p = [$f, $f, $t, $f, $t, $t]; $dw = dimw($g, $p);
+    $R = R('Trial balance', $f . ' to ' . $t, ['Code', 'Account', 'Opening debit', 'Opening credit', 'Period debit', 'Period credit', 'Closing debit', 'Closing credit'], [2, 3, 4, 5, 6, 7]);
+    $tot = array_fill(0, 6, 0.0);
+    foreach (rows("SELECT a.code, a.name,
+        SUM(CASE WHEN e.entry_date < ? THEN l.debit_base - l.credit_base ELSE 0 END) ob,
+        SUM(CASE WHEN e.entry_date BETWEEN ? AND ? THEN l.debit_base ELSE 0 END) pd,
+        SUM(CASE WHEN e.entry_date BETWEEN ? AND ? THEN l.credit_base ELSE 0 END) pc " . RJ . " AND e.entry_date <= ? $dw GROUP BY a.id, a.code, a.name ORDER BY a.code", $p) as $r) {
+        $ob = (float)$r['ob']; $pd = (float)$r['pd']; $pc = (float)$r['pc']; $cb = $ob + $pd - $pc;
+        if (abs($ob) < 0.005 && abs($pd) < 0.005 && abs($pc) < 0.005 && abs($cb) < 0.005) continue;
+        $c = [max($ob, 0.0), max(-$ob, 0.0), $pd, $pc, max($cb, 0.0), max(-$cb, 0.0)];
+        rr($R, array_merge([$r['code'], $r['name']], $c)); foreach ($c as $i => $v) $tot[$i] += $v;
     }
-    rr($R, ['', 'Total', $td, $tc], 'tr-total'); return $R;
+    rr($R, array_merge(['', 'Total'], $tot), 'tr-total'); return $R;
 }
 function rep_ie(array $g): array {
     $p = [$g['from'], $g['to']]; $dw = dimw($g, $p);
@@ -30,21 +36,31 @@ function rep_ie(array $g): array {
     }
     rr($R, ['', 'Surplus or (deficit) for the period', $tot['income'] - $tot['expense']], 'tr-total'); return $R;
 }
+function bs_net(string $date): array {
+    return array_column(rows("SELECT a.id, a.code, a.name, a.type, SUM(l.debit_base - l.credit_base) n " . RJ . " AND e.entry_date <= ? GROUP BY a.id, a.code, a.name, a.type", [$date]), null, 'id');
+}
 function rep_bs(array $g): array {
-    $to = $g['to']; $R = R('Balance sheet', 'As at ' . $to, ['Code', 'Account', 'Amount'], [2]);
-    $data = rows("SELECT a.code, a.name, a.type, SUM(l.debit_base - l.credit_base) n " . RJ . " AND e.entry_date <= ? GROUP BY a.id, a.code, a.name, a.type ORDER BY a.code", [$to]);
-    $sum = ['asset' => 0, 'liability' => 0, 'equity' => 0, 'pl' => 0];
-    $sec = ['asset' => 'Assets', 'liability' => 'Liabilities', 'equity' => 'Net assets and funds'];
-    foreach ($data as $r) if ($r['type'] === 'income' || $r['type'] === 'expense') $sum['pl'] -= (float)$r['n'];
-    foreach ($sec as $t => $lab) {
-        rr($R, ['', $lab, ''], 'tr-head');
-        foreach ($data as $r) if ($r['type'] === $t && abs($r['n']) >= 0.005) { $v = $t === 'asset' ? (float)$r['n'] : -(float)$r['n']; rr($R, [$r['code'], $r['name'], $v]); $sum[$t] += $v; }
-        if ($t === 'equity') { rr($R, ['', 'Surplus or (deficit) to date', $sum['pl']]); $sum['equity'] += $sum['pl']; }
-        rr($R, ['', 'Total ' . strtolower($lab), $sum[$t]], 'tr-sub');
+    $t = $g['to']; $o = date('Y-m-d', strtotime($g['from'] . ' -1 day'));
+    $R = R('Balance sheet', 'As at ' . $o . ' and as at ' . $t, ['Code', 'Account', 'As at ' . $o, 'As at ' . $t, 'Change'], [2, 3, 4]);
+    $A = bs_net($o); $Z = bs_net($t); $all = $A + $Z;
+    uasort($all, fn($x, $y) => strcmp($x['code'], $y['code']));
+    $pl = [0.0, 0.0];
+    foreach ($all as $id => $a) if ($a['type'] === 'income' || $a['type'] === 'expense') { $pl[0] -= (float)($A[$id]['n'] ?? 0); $pl[1] -= (float)($Z[$id]['n'] ?? 0); }
+    $sum = ['asset' => [0.0, 0.0], 'liability' => [0.0, 0.0], 'equity' => [0.0, 0.0]];
+    foreach (['asset' => 'Assets', 'liability' => 'Liabilities', 'equity' => 'Net assets and funds'] as $ty => $lab) {
+        rr($R, ['', $lab, '', '', ''], 'tr-head');
+        foreach ($all as $id => $a) if ($a['type'] === $ty) {
+            $sg = $ty === 'asset' ? 1 : -1; $vo = $sg * (float)($A[$id]['n'] ?? 0); $vz = $sg * (float)($Z[$id]['n'] ?? 0);
+            if (abs($vo) < 0.005 && abs($vz) < 0.005) continue;
+            rr($R, [$a['code'], $a['name'], $vo, $vz, $vz - $vo]); $sum[$ty][0] += $vo; $sum[$ty][1] += $vz;
+        }
+        if ($ty === 'equity') { rr($R, ['', 'Surplus or (deficit) to date', $pl[0], $pl[1], $pl[1] - $pl[0]]); $sum[$ty][0] += $pl[0]; $sum[$ty][1] += $pl[1]; }
+        rr($R, ['', 'Total ' . strtolower($lab), $sum[$ty][0], $sum[$ty][1], $sum[$ty][1] - $sum[$ty][0]], 'tr-sub');
     }
-    $diff = $sum['asset'] - $sum['liability'] - $sum['equity'];
-    rr($R, ['', 'Total liabilities and net assets', $sum['liability'] + $sum['equity']], 'tr-total');
-    if (abs($diff) >= 0.005) rr($R, ['', 'Difference (should be zero)', $diff], 'tr-total');
+    $l0 = $sum['liability'][0] + $sum['equity'][0]; $l1 = $sum['liability'][1] + $sum['equity'][1];
+    rr($R, ['', 'Total liabilities and net assets', $l0, $l1, $l1 - $l0], 'tr-total');
+    $d0 = $sum['asset'][0] - $l0; $d1 = $sum['asset'][1] - $l1;
+    if (abs($d0) >= 0.005 || abs($d1) >= 0.005) rr($R, ['', 'Difference (should be zero)', $d0, $d1, $d1 - $d0], 'tr-total');
     return $R;
 }
 function rep_rp(array $g): array {
@@ -107,7 +123,7 @@ function rep_budget(array $g): array {
 function page_report() {
     need('view'); $r = $_GET['r'] ?? 'tb'; if (!isset(REPORTS[$r])) $r = 'tb';
     [$fs, $fe] = fy_range(); $g = $_GET + ['from' => $fs, 'to' => ($r === 'tb' || $r === 'bs') ? date('Y-m-d') : $fe];
-    $g['from'] = $g['from'] ?: $fs; $g['to'] = $g['to'] ?: $fe; $run = isset($_GET['run']) || isset($_GET['csv']);
+    $g['from'] = $g['from'] ?: $fs; $g['to'] = $g['to'] ?: $fe; $run = isset($_GET['run']) || isset($_GET['csv']) || in_array($r, ['tb', 'ie', 'bs', 'rp', 'fund'], true);
     $R = $run ? ('rep_' . $r)($g) : null;
     if ($R && isset($_GET['csv']) && !isset($R['error'])) {
         header('Content-Type: text/csv; charset=utf-8'); header('Content-Disposition: attachment; filename="' . $r . '-' . date('Ymd') . '.csv"');
@@ -117,8 +133,7 @@ function page_report() {
     layout_start('Reports');
     ?><ul class="nav nav-pills mb-3 no-print"><?php foreach (REPORTS as $k => $lab): ?><li class="nav-item"><a class="nav-link <?= $k === $r ? 'active' : '' ?>" href="<?= e(url('report', ['r' => $k])) ?>"><?= e($lab) ?></a></li><?php endforeach; ?></ul>
 <form class="panel row g-2 align-items-end no-print" method="get"><input type="hidden" name="p" value="report"><input type="hidden" name="r" value="<?= e($r) ?>"><input type="hidden" name="run" value="1">
-<?php if ($r === 'tb' || $r === 'bs'): ?><div class="col-md-3"><label class="form-label">As at</label><input class="form-control" type="date" name="to" value="<?= e($g['to']) ?>"></div>
-<?php elseif ($r !== 'budget'): ?><div class="col-md-3"><label class="form-label">From</label><input class="form-control" type="date" name="from" value="<?= e($g['from']) ?>"></div><div class="col-md-3"><label class="form-label">To</label><input class="form-control" type="date" name="to" value="<?= e($g['to']) ?>"></div><?php endif; ?>
+<?php if ($r !== 'budget'): ?><div class="col-md-3"><label class="form-label">From</label><input class="form-control" type="date" name="from" value="<?= e($g['from']) ?>"></div><div class="col-md-3"><label class="form-label">To</label><input class="form-control" type="date" name="to" value="<?= e($g['to']) ?>"></div><?php endif; ?>
 <?php if ($r === 'ledger'): ?><div class="col-md-6"><label class="form-label">Account</label><select class="form-select" name="account"><?= acct_options($g['account'] ?? 0) ?></select></div><?php endif; ?>
 <?php if ($r === 'budget'): ?><div class="col-md-6"><label class="form-label">Budget</label><select class="form-select" name="budget"><option value="">Select budget</option><?php foreach (rows('SELECT id, name FROM budgets ORDER BY start_date DESC') as $b): ?><option value="<?= $b['id'] ?>" <?= (int)($g['budget'] ?? 0) === (int)$b['id'] ? 'selected' : '' ?>><?= e($b['name']) ?></option><?php endforeach; ?></select></div><?php endif; ?>
 <?php if (in_array($r, ['ie', 'tb', 'ledger'], true)): ?>

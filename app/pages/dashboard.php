@@ -13,10 +13,10 @@ function page_dashboard() {
     layout_start('Dashboard', can('entry') ? '<a class="btn btn-primary" href="' . e(url('entry', ['type' => 'RV'])) . '"><i class="bi bi-plus-lg"></i> New transaction</a>' : '');
     if ($pending): ?><div class="alert alert-warning">You have <?= $pending ?> entr<?= $pending === 1 ? 'y' : 'ies' ?> waiting for approval. <a href="<?= e(url('entries', ['status' => 'pending'])) ?>">Review them</a></div><?php endif; ?>
 <div class="row g-3 mb-3">
-  <div class="col-lg-5"><div class="hero"><div class="lbl">Cash and bank balance</div><div class="big"><?= e(setting('base_cur', 'KES')) ?> <?= number_format($cash, 2) ?></div>
-    <div class="lbl mt-2">Financial year <?= e(date('j M Y', strtotime($fs))) ?> to <?= e(date('j M Y', strtotime($fe))) ?></div></div></div>
-  <div class="col-sm-4 col-lg-2"><div class="stat"><div class="lbl">Income</div><div class="v"><?= number_format($inc, 2) ?></div></div></div>
-  <div class="col-sm-4 col-lg-2"><div class="stat"><div class="lbl">Expenditure</div><div class="v"><?= number_format($exp, 2) ?></div></div></div>
+  <div class="col-lg-3"><div class="hero"><div class="lbl">Cash and bank balance</div><div class="big"><?= e(setting('base_cur', 'KES')) ?> <?= number_format($cash, 2) ?></div>
+    <div class="lbl mt-3">Financial year <?= e(date('j M Y', strtotime($fs))) ?> to <?= e(date('j M Y', strtotime($fe))) ?></div></div></div>
+  <div class="col-sm-4 col-lg-3"><div class="stat"><div class="lbl">Income</div><div class="v"><?= number_format($inc, 2) ?></div></div></div>
+  <div class="col-sm-4 col-lg-3"><div class="stat"><div class="lbl">Expenditure</div><div class="v"><?= number_format($exp, 2) ?></div></div></div>
   <div class="col-sm-4 col-lg-3"><div class="stat"><div class="lbl">Surplus or deficit</div><div class="v <?= $inc - $exp < 0 ? 'neg' : 'pos' ?>"><?= number_format($inc - $exp, 2) ?></div></div></div>
 </div>
 <div class="row g-3">

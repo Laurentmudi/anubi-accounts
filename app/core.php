@@ -15,7 +15,7 @@ const ROLES = [
     'approver'   => ['view', 'approve'],
     'auditor'    => ['view', 'audit'],
 ];
-const TYPES = ['JV' => 'Journal voucher', 'RV' => 'Receipt voucher', 'PV' => 'Payment voucher'];
+const TYPES = ['JV' => 'Journal entry', 'RV' => 'Receipt voucher', 'PV' => 'Payment voucher'];
 const LIVE = "e.status IN ('posted','reversed')";
 
 /* ---------- database ---------- */

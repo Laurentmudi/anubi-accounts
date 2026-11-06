@@ -21,6 +21,33 @@ function page_accounts() {
 <p class="muted small">Group accounts (shaded) add up the accounts under them and cannot be posted to. Balances show the normal side of each account: debit for assets and expenses, credit for the rest.</p>
 <?php layout_end(); }
 
+function next_account_code(int $parentId): ?string {
+    $p = row('SELECT code FROM accounts WHERE id = ?', [$parentId]);
+    if (!$p) return null;
+    $pc = (string)$p['code'];
+    $kids = array_column(rows('SELECT code FROM accounts WHERE parent_id = ?', [$parentId]), 'code');
+    $taken = array_flip(array_map('strval', array_column(rows('SELECT code FROM accounts'), 'code')));
+    if (ctype_digit($pc) && preg_match('/0+$/', $pc, $m)) {
+        $z = strlen($m[0]); $base = (int)$pc; $end = $base + 10 ** $z - 1; $w = strlen($pc); $last = $base;
+        foreach ($kids as $k) if (ctype_digit((string)$k) && (int)$k > $last && (int)$k <= $end) $last = (int)$k;
+        for ($step = 10 ** ($z - 1); $step >= 1; $step = intdiv($step, 10)) {
+            for ($c = $last + $step; $c <= $end; $c += $step) {
+                $s = str_pad((string)$c, $w, '0', STR_PAD_LEFT);
+                if (!isset($taken[$s])) return $s;
+            }
+            if ($step === 1) break;
+        }
+        return null;
+    }
+    for ($n = count($kids) + 1; $n < 100; $n++) { $s = $pc . sprintf('%02d', $n); if (!isset($taken[$s])) return $s; }
+    return null;
+}
+
+function page_account_next() {
+    need('setup'); header('Content-Type: application/json');
+    echo json_encode(['code' => next_account_code((int)($_GET['parent'] ?? 0))]); exit;
+}
+
 function page_account() {
     need('setup'); $id = (int)($_GET['id'] ?? 0); $a = $id ? row('SELECT * FROM accounts WHERE id = ?', [$id]) : null;
     if ($id && !$a) go('accounts');
@@ -32,8 +59,15 @@ function page_account() {
                 if ($used || $kids) throw new RuntimeException('This account has postings or sub-accounts. Make it inactive instead.');
                 q('DELETE FROM accounts WHERE id = ?', [$id]); audit('delete', 'account', $id, $a['code']); flash('Account deleted.'); go('accounts');
             }
-            $code = post('code'); $name = post('name'); $type = post('type'); $par = (int)post('parent_id') ?: null; $grp = isset($_POST['is_group']) ? 1 : 0; $cash = isset($_POST['is_cash']) ? 1 : 0;
-            if ($code === '' || $name === '') throw new RuntimeException('Code and name are required.');
+            $par = (int)post('parent_id') ?: null; $code = post('code'); $type = post('type');
+            if (!$a && $par) {   // new account under a group: the type and the code come from the group
+                $g0 = row('SELECT type FROM accounts WHERE id = ? AND is_group = 1', [$par]);
+                if (!$g0) throw new RuntimeException('Choose a valid group account.');
+                $type = $g0['type']; $code = next_account_code($par) ?? '';
+                if ($code === '') throw new RuntimeException('No free codes are left under this group. Create a sub-group first.');
+            }
+            $name = post('name'); $grp = isset($_POST['is_group']) ? 1 : 0; $cash = isset($_POST['is_cash']) ? 1 : 0;
+            if ($code === '' || $name === '') throw new RuntimeException('Name is required. For a new main heading, the code is required too.');
             if (!in_array($type, ['asset', 'liability', 'equity', 'income', 'expense'], true)) throw new RuntimeException('Choose an account type.');
             if ($a && $used && ($type !== $a['type'] || $grp)) throw new RuntimeException('This account has postings, so its type cannot change and it cannot become a group.');
             if ($grp && $cash) $cash = 0; if ($type !== 'asset') $cash = 0;
@@ -45,27 +79,41 @@ function page_account() {
             $v = [$code, $name, $type, $par, $grp, $cash, isset($_POST['active']) ? 1 : 0, nul(post('description'))];
             if ($a) { q('UPDATE accounts SET code=?, name=?, type=?, parent_id=?, is_group=?, is_cash=?, active=?, description=? WHERE id=?', [...$v, $id]); }
             else { q('INSERT INTO accounts(code, name, type, parent_id, is_group, is_cash, active, description) VALUES(?,?,?,?,?,?,?,?)', $v); $id = (int)db()->lastInsertId(); }
-            audit('save', 'account', $id, "$code $name"); flash('Account saved.'); go('accounts');
-        } catch (PDOException $x) { flash($x->getCode() === '23000' ? 'That account code is already in use.' : 'Database error.', 'danger'); $a = $_POST + (array)$a; }
+            audit('save', 'account', $id, "$code $name"); flash('Account saved. Its code is ' . $code . '.'); go('accounts');
+        } catch (PDOException $x) { flash($x->getCode() === '23000' ? 'That account code is already in use. Try saving again.' : 'Database error.', 'danger'); $a = $_POST + (array)$a; }
         catch (RuntimeException $x) { flash($x->getMessage(), 'danger'); $a = $_POST + (array)$a; }
     }
     $a = $a ?: ['code' => '', 'name' => '', 'type' => $_GET['type'] ?? 'expense', 'parent_id' => $_GET['parent'] ?? '', 'is_group' => 0, 'is_cash' => 0, 'active' => 1, 'description' => ''];
     $groups = rows('SELECT id, code, name, type FROM accounts WHERE is_group = 1 AND id <> ? ORDER BY code', [$id]);
     layout_start($id ? 'Edit account' : 'New account'); ?>
 <form method="post" class="panel" style="max-width:680px"><?= csrf_field() ?><div class="row g-3">
- <div class="col-md-4"><label class="form-label">Code</label><input class="form-control" name="code" value="<?= e($a['code']) ?>" required></div>
- <div class="col-md-8"><label class="form-label">Account name</label><input class="form-control" name="name" value="<?= e($a['name']) ?>" required></div>
- <div class="col-md-6"><label class="form-label">Type</label><select class="form-select" name="type"><?php foreach (['asset', 'liability', 'equity', 'income', 'expense'] as $t): ?><option value="<?= $t ?>" <?= $a['type'] === $t ? 'selected' : '' ?>><?= ucfirst($t) ?></option><?php endforeach; ?></select></div>
- <div class="col-md-6"><label class="form-label">Sits under (group account)</label><select class="form-select" name="parent_id"><option value="">Top level</option><?php foreach ($groups as $g): ?><option value="<?= $g['id'] ?>" <?= (int)$a['parent_id'] === (int)$g['id'] ? 'selected' : '' ?>><?= e($g['code'] . ' ' . $g['name'] . ' (' . $g['type'] . ')') ?></option><?php endforeach; ?></select></div>
+ <div class="col-md-6"><label class="form-label">Sits under (group account)</label><select class="form-select" name="parent_id" id="par"><option value="" data-type="">Top level (new main heading)</option><?php foreach ($groups as $g): ?><option value="<?= $g['id'] ?>" data-type="<?= e($g['type']) ?>" <?= (int)$a['parent_id'] === (int)$g['id'] ? 'selected' : '' ?>><?= e($g['code'] . ' ' . $g['name'] . ' (' . $g['type'] . ')') ?></option><?php endforeach; ?></select></div>
+ <div class="col-md-6"><label class="form-label">Account name</label><input class="form-control" name="name" value="<?= e($a['name']) ?>" required></div>
+ <div class="col-12" id="autoBox" <?= $id ? 'hidden' : '' ?>><div class="alert alert-info py-2 mb-0">Type: <strong id="autoType"></strong>. Code: <strong id="autoCode">...</strong>. The code is given automatically and the account goes after the last one in this group.</div></div>
+ <div class="col-md-6 manual"><label class="form-label">Type</label><select class="form-select" name="type"><?php foreach (['asset', 'liability', 'equity', 'income', 'expense'] as $t): ?><option value="<?= $t ?>" <?= $a['type'] === $t ? 'selected' : '' ?>><?= ucfirst($t) ?></option><?php endforeach; ?></select></div>
+ <div class="col-md-6 manual"><label class="form-label">Code<?= $id ? '' : ' (only for a new main heading)' ?></label><input class="form-control" name="code" value="<?= e($a['code']) ?>"></div>
  <div class="col-12"><label class="form-label">Description (optional)</label><input class="form-control" name="description" value="<?= e($a['description']) ?>"></div>
  <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="is_group" id="g" <?= $a['is_group'] ? 'checked' : '' ?>><label class="form-check-label" for="g">Group account: a heading that adds up the accounts under it, no postings</label></div>
  <div class="form-check"><input class="form-check-input" type="checkbox" name="is_cash" id="c" <?= $a['is_cash'] ? 'checked' : '' ?>><label class="form-check-label" for="c">Cash or bank account (asset): appears in the money-in and money-out lists and the cash reports</label></div>
  <div class="form-check"><input class="form-check-input" type="checkbox" name="active" id="ac" <?= $a['active'] ? 'checked' : '' ?>><label class="form-check-label" for="ac">Active</label></div></div>
  <div class="col-12 d-flex gap-2"><button class="btn btn-primary">Save account</button><a class="btn btn-outline-secondary" href="<?= e(url('accounts')) ?>">Cancel</a></div></div></form>
+<?php if (!$id): ?><script>
+(function () {
+  var par = document.getElementById('par'), manual = document.querySelectorAll('.manual'), auto = document.getElementById('autoBox');
+  function sync() {
+    var top = par.value === '', opt = par.options[par.selectedIndex];
+    manual.forEach(function (x) { x.hidden = !top; }); auto.hidden = top;
+    if (top) return;
+    document.getElementById('autoType').textContent = opt.dataset.type; document.getElementById('autoCode').textContent = '...';
+    fetch('index.php?p=account_next&parent=' + par.value).then(function (r) { return r.json(); })
+      .then(function (d) { document.getElementById('autoCode').textContent = d.code || 'none free'; })
+      .catch(function () { document.getElementById('autoCode').textContent = '(given when you save)'; });
+  }
+  par.addEventListener('change', sync); sync();
+})();
+</script><?php endif; ?>
 <?php if ($id && !$used && !$kids): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="delete"><button class="btn btn-sm btn-outline-danger" data-confirm="Delete this account?">Delete account</button></form><?php endif;
-    layout_end(); }
-
-/* ---------- Funds, programmes, donors, currencies ---------- */
+    layout_end(); }/* ---------- Funds, programmes, donors, currencies ---------- */
 const LK = [
     'funds' => ['Funds', [['code', 'Code', 'text'], ['name', 'Name', 'text'], ['restricted', 'Restricted: a donor limits how this money can be spent', 'check'], ['active', 'Active', 'check']]],
     'programmes' => ['Programmes', [['code', 'Code', 'text'], ['name', 'Name', 'text'], ['active', 'Active', 'check']]],

@@ -73,7 +73,7 @@ function page_entry() {
  <div class="col-md-2 ratebox"><label class="form-label">Rate to <?= e($base) ?></label><input class="form-control" type="number" step="0.000001" min="0" name="rate" value="<?= e($v['rate']) ?>"></div>
  <div class="col-12"><label class="form-label">Description</label><input class="form-control" name="description" maxlength="500" value="<?= e($v['description']) ?>"></div></div></div>
 <div class="panel"><div class="d-flex justify-content-between flex-wrap"><h2>Lines</h2><span class="muted small" id="lineHint"></span></div>
-<div class="table-responsive"><table class="table lines"><thead><tr><th>Account</th><th>Fund</th><th>Programme</th><th>Donor</th><th>Note</th>
+<div class="table-responsive"><table class="table lines"><thead><tr><th>Account</th><th>Fund (optional)</th><th>Programme (optional)</th><th>Donor (optional) </th><th>Note</th>
  <th class="cDr num"><span class="jv">Debit</span><span class="rvpv">Amount</span></th><th class="cCr num"><span class="jv">Credit</span><span class="rvpv">Amount</span></th><th></th></tr></thead>
  <tbody id="lines"><?php $i = 0; foreach ($lines as $l) echo entry_row($i++, $l); ?></tbody></table></div>
 <template id="rowT"><?= entry_row('__i__') ?></template>
