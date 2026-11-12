@@ -1,0 +1,13 @@
+# secrets
+config.php
+.env
+
+# private files
+uploads/*
+!uploads/.htaccess
+!uploads/index.html
+
+# database backups and archives
+backup*.sql
+*.sql.gz
+*.zip
